@@ -4,6 +4,7 @@ import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from chatsync import api, merges, sync
+from chatsync.beeper import BeeperError
 from chatsync.messages import to_site_time
 from chatsync.patches.v0_6 import backfill_chat_activity
 from chatsync.tests.helpers import ChatsyncTestCase, tag, use_hooks
@@ -202,6 +203,26 @@ class TestSetChatDone(OpenChatsCase):
 		self.browser()
 		api.set_chat_done(chat=self.chat, done=0)
 		self.assertEqual(self.fake.archived, [(self.raw["id"], False)])
+		self.assertEqual(frappe.db.get_value("Chat", self.chat, "beeper_archived"), 0)
+
+	def test_chat_gone_in_beeper_is_done_here(self):
+		def gone(chat_id, archived=True):
+			raise BeeperError(404, f"Chat not found: {chat_id}")
+
+		self.fake.archive = gone
+		self.browser()
+		result = api.set_chat_done(chat=self.chat)
+		self.assertTrue(result["gone"])
+		self.assertEqual(frappe.db.get_value("Chat", self.chat, "beeper_archived"), 1)
+
+	def test_other_beeper_errors_still_fail(self):
+		def broken(chat_id, archived=True):
+			raise BeeperError(500, "boom")
+
+		self.fake.archive = broken
+		self.browser()
+		with self.assertRaises(frappe.ValidationError):
+			api.set_chat_done(chat=self.chat)
 		self.assertEqual(frappe.db.get_value("Chat", self.chat, "beeper_archived"), 0)
 
 	def test_refuses_token_auth(self):

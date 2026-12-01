@@ -1058,13 +1058,24 @@ def set_chat_done(chat: str | None = None, beeper_chat_id: str | None = None, do
 		account = doc.name
 		client = sync.client_for(doc)
 		listed_chat(client, beeper_chat_id)
-	beeper_call(client.archive, beeper_chat_id, done)
+	gone = False
+	try:
+		client.archive(beeper_chat_id, done)
+	except BeeperError as e:
+		# The Beeper server no longer knows a stored chat (e.g. a local bridge was relinked after a new login):
+		# keep the done state here so the chat leaves the inbox instead of failing every time.
+		if not (chat and e.status == 404):
+			frappe.throw(str(e))
+		gone = True
 	stored = frappe.db.get_value("Chat", {"account": account, "beeper_chat_id": beeper_chat_id})
 	if stored:
 		frappe.db.set_value("Chat", stored, "beeper_archived", int(done), update_modified=False)
 	user = frappe.db.get_value("Chat Account", account, "user")
 	run_hooks("chatsync_chat_done", user=user, beeper_chat_id=beeper_chat_id, done=done)
-	return {"chat": chat, "beeper_chat_id": beeper_chat_id, "done": done}
+	result = {"chat": chat, "beeper_chat_id": beeper_chat_id, "done": done}
+	if gone:
+		result["gone"] = True
+	return result
 
 
 def waiting(last_incoming_at, last_outgoing_at) -> bool:
